@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stormwork Transmission Calculator</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="grid">
+      <aside class="panel">
+        <div class="section">
+          <div class="section-header">
+            <h2>Transmission target</h2>
+            <button class="btn-inline" id="resetBtn" type="button">Reset</button>
+          </div>
+          <div class="field-grid">
+            <div class="field">
+              <label for="startRatio" data-tip="first_gear_ratio_target">First gear ratio target</label>
+              <input id="startRatio" type="number" step="0.001" data-spin-step="0.1" value="3.000" />
+            </div>
+            <div class="field">
+              <label for="endRatio" data-tip="last_gear_ratio_target">Last gear ratio target</label>
+              <input id="endRatio" type="number" step="0.001" data-spin-step="0.1" value="1.000" />
+            </div>
+            <div class="field">
+              <label for="gearboxCount" data-tip="physical_gearboxes">Physical Gearboxes</label>
+              <input id="gearboxCount" type="number" min="1" max="8" step="1" value="3" />
+            </div>
+            <div class="field-stack">
+              <div class="field">
+                <label for="usableGearCount" data-tip="usable_gears">Usable Gears (<span id="maxUsableGearLabel">max 8</span>)</label>
+                <input id="usableGearCount" type="number" min="2" max="32" step="1" value="6" />
+              </div>
+              <label class="match-toggle" for="matchGearboxCount">
+                <input class="checkbox" id="matchGearboxCount" type="checkbox" checked />
+                <span data-tip="match_gearbox_count">Match gearbox count</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <h2>Distribution</h2>
+          <div class="distribution-grid">
+            <div class="label-row">
+              <span>Spacing model</span>
+            </div>
+            <div class="segmented" id="distributionButtons">
+              <button type="button" data-mode="linear" class="active" data-tip="linear">Linear</button>
+              <button type="button" data-mode="sCurve" data-tip="sCurve">S Curve</button>
+            </div>
+            <div class="bias-wrap">
+              <div class="slider-meta">
+                <span data-tip="bias">Bias</span>
+                <span class="label-value" id="biasValue">0</span>
+              </div>
+              <input id="bias" type="range" min="-100" max="100" step="1" value="0" />
+              <div class="slider-labels">
+                <span>Last gear</span>
+                <span>First gear</span>
+              </div>
+            </div>
+            <div class="bias-wrap">
+              <div class="slider-meta">
+                <span data-tip="strength">Strength</span>
+                <span class="label-value" id="strengthValue">25</span>
+              </div>
+              <input id="strength" type="range" min="0" max="100" step="1" value="25" />
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <h2>Advanced</h2>
+          <div class="field-grid">
+            <div class="field">
+              <label for="endpointTolerance" data-tip="endpoint_tolerance">Endpoint tolerance (%)</label>
+              <input id="endpointTolerance" type="number" min="0" step="0.1" value="4.0" />
+            </div>
+            <div class="field">
+              <label for="gearTolerance" data-tip="per_gear_tolerance">Per-gear tolerance (%)</label>
+              <input id="gearTolerance" type="number" min="0" step="0.1" value="7.5" />
+            </div>
+            <div class="field">
+              <label for="searchIterations" data-tip="search_iterations">Search iterations</label>
+              <input id="searchIterations" type="number" min="100" max="50000" step="100" value="10000" />
+            </div>
+            <div class="field">
+              <label for="resultCount" data-tip="result_count">Result count</label>
+              <input id="resultCount" type="number" min="1" max="20" step="1" value="5" />
+            </div>
+          </div>
+
+          <div class="checkbox-row">
+            <input class="checkbox" id="preferDistinct" type="checkbox" checked />
+            <label for="preferDistinct" data-tip="prefer_distinct">Prefer distinct gearbox states and avoid duplicate effective gears</label>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button class="btn-primary" id="searchBtn">Find gearbox setups</button>
+        </div>
+      </aside>
+
+      <main class="results">
+        <div class="panel target-bar">
+          <div class="target-header">
+            <h2 data-tip="target_curve_preview">Target curve preview</h2>
+            <span class="muted" id="targetMeta">—</span>
+          </div>
+          <div class="bars" id="targetBars"></div>
+        </div>
+        <div id="resultsRoot" class="panel empty">
+          <button class="btn-primary" id="emptySearchBtn" type="button">Press to find gearbox setups</button>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <footer class="app-footer">
+    <span>Version 1.0</span>
+    <span class="app-footer-sep">|</span>
+    <span>Made By Goodgu</span>
+    <span class="app-footer-sep">|</span>
+    <a class="app-footer-link" id="githubLink" href="#">View on Github</a>
+  </footer>
+
+  <script src="ratio_calculator.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
