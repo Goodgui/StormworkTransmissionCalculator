@@ -1,3 +1,5 @@
+const MAX_GEARBOX_COUNT = 10;
+
 const DEFAULT_SETTINGS = {
   startRatio: 3,
   endRatio: 1,
@@ -41,6 +43,9 @@ const TOOLTIPS = {
   endpoints_badge: 'The worst error of the first or last requested gears. Since the endpoints are the minimum and maximum ratios this can be important.',
   fit_preview: 'Blue dots represent the desired ratios, the green lines represent the achieved ratios for this setup.',
   gearboxes_section: 'This table describes the actual physical gearbox blocks the solver wants you to build for this setup. It shows each gearbox\'s mounting direction and its off/on assigned ratios.',
+  gearbox_away: 'Away from engine',
+  gearbox_toward: 'Toward engine',
+  high_gearbox_warning: 'Warning, high numbers of physical gearboxes can drastically increase search time',
 };
 
 const TOOLTIP_SHOW_DELAY_MS = 800;
@@ -233,7 +238,7 @@ function syncDistributionButtons() {
 }
 
 function getSettings() {
-  const gearboxCount = clamp(Math.round(+els.gearboxCount.value || 1), 1, 8);
+  const gearboxCount = clamp(Math.round(+els.gearboxCount.value || 1), 1, MAX_GEARBOX_COUNT);
   const maxStates = Math.pow(2, gearboxCount);
   return {
     startRatio: +els.startRatio.value,
@@ -283,10 +288,6 @@ function renderTargetPreview() {
   }).join('');
 }
 
-function stateLabel(bits) {
-  return bits.map((x, i) => `GB${i + 1}:${x ? 'on' : 'off'}`).join(' · ');
-}
-
 function formatGearboxDirectionLabel(direction, flipDirections) {
   const displayDirection = flipDirections
     ? (direction === 'away' ? 'toward' : 'away')
@@ -311,24 +312,53 @@ function renderResults(results, targets, settings) {
   els.resultsRoot.className = 'result-list';
   els.resultsRoot.innerHTML = results.map((result, idx) => {
     const qualityClass = result.maxError <= settings.gearTolerance ? 'good' : result.maxError <= settings.gearTolerance * 1.8 ? 'warn' : 'bad';
-    const gearboxRows = result.candidate.gearboxes.map((g, i) => {
+    const gearboxCount = result.candidate.gearboxes.length;
+
+    const switchCounts = result.candidate.gearboxes.map((_, i) => {
+      let count = 0;
+      for (let k = 1; k < result.perGear.length; k++) {
+        if (result.perGear[k].bits[i] !== result.perGear[k - 1].bits[i]) count++;
+      }
+      return count;
+    });
+
+    const gearboxOrder = result.candidate.gearboxes
+      .map((_, i) => i)
+      .sort((a, b) => switchCounts[a] - switchCounts[b] || a - b);
+
+    const offRatioCells = gearboxOrder
+      .map(i => `<div class="gm-ratio mono">${result.candidate.gearboxes[i].offLabel}</div>`).join('');
+    const onRatioCells = gearboxOrder
+      .map(i => `<div class="gm-ratio mono">${result.candidate.gearboxes[i].onLabel}</div>`).join('');
+
+    const boxCells = gearboxOrder.map(i => {
+      const g = result.candidate.gearboxes[i];
       const directionLabel = formatGearboxDirectionLabel(g.direction, flipGearboxDirections);
+      const isToward = directionLabel === 'Toward engine';
+      const flipClass = isToward ? ' gm-flip' : '';
+      const tip = isToward ? 'gearbox_toward' : 'gearbox_away';
       return `
-        <tr>
-          <td>GB${i + 1}</td>
-          <td>${directionLabel}</td>
-          <td class="mono">${g.offLabel}</td>
-          <td class="mono">${g.onLabel}</td>
-        </tr>
+        <div class="gm-box">
+          <img class="gm-box-img${flipClass}" src="gearbox.svg" alt="${directionLabel}" data-tip="${tip}" />
+        </div>
       `;
     }).join('');
 
-    const gearRows = result.perGear.map((g, gearIndex) => `
-      <tr>
-        <td>G${gearIndex + 1}</td>
-        <td class="mono">${stateLabel(g.bits)}</td>
-      </tr>
-    `).join('');
+    const gearStateRows = result.perGear.map((g, gearIndex) => {
+      const cells = gearboxOrder.map(i => {
+        const bit = g.bits[i];
+        return `
+        <div class="gm-state-cell">
+          <div class="gm-state ${bit ? 'on' : 'off'}">${bit ? 'On' : 'Off'}</div>
+        </div>
+      `;
+      }).join('');
+      return `
+        <div class="gm-rowlabel">Gear ${gearIndex + 1}</div>
+        ${cells}
+        <div class="gm-gear-ratio mono">${formatRatioFixed(flipGearboxDirections ? g.actual : 1 / g.actual)}</div>
+      `;
+    }).join('');
 
     const bars = result.perGear.map((g, i) => {
       const targetLeft = barMarkerLeft(g.target, min, span, BAR_DOT_WIDTH);
@@ -375,30 +405,23 @@ function renderResults(results, targets, settings) {
 
         <div>
           <h3 data-tip="gearboxes_section">Gearboxes</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>Box</th>
-                <th>Direction</th>
-                <th>Off ratio</th>
-                <th>On ratio</th>
-              </tr>
-            </thead>
-            <tbody>${gearboxRows}</tbody>
-          </table>
-        </div>
+          <div class="gm-scroll">
+            <div class="gearbox-matrix" style="--gm-cols:${gearboxCount}">
+              <div class="gm-rowlabel">Off</div>
+              ${offRatioCells}
+              <div class="gm-pad"></div>
 
-        <div>
-          <h3>Matched gears</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>Gear</th>
-                <th>State</th>
-              </tr>
-            </thead>
-            <tbody>${gearRows}</tbody>
-          </table>
+              <div class="gm-rowlabel gm-io">Input</div>
+              ${boxCells}
+              <div class="gm-rowlabel gm-io gm-output">Output</div>
+
+              <div class="gm-rowlabel">On</div>
+              ${onRatioCells}
+              <div class="gm-pad"></div>
+
+              ${gearStateRows}
+            </div>
+          </div>
         </div>
       </article>
     `;
@@ -417,7 +440,7 @@ function updateStrengthLabel() {
 }
 
 function updateMaxUsableGearLabel() {
-  const gearboxCount = clamp(Math.round(+els.gearboxCount.value || 1), 1, 8);
+  const gearboxCount = clamp(Math.round(+els.gearboxCount.value || 1), 1, MAX_GEARBOX_COUNT);
   const maxStates = Math.pow(2, gearboxCount);
   els.maxUsableGearLabel.textContent = `max ${maxStates}`;
   els.usableGearCount.max = String(maxStates);
@@ -438,8 +461,8 @@ function getTransmissionTargetSettings() {
   return {
     startRatio: +els.startRatio.value,
     endRatio: +els.endRatio.value,
-    gearboxCount: clamp(Math.round(+els.gearboxCount.value || 1), 1, 8),
-    usableGearCount: clamp(Math.round(+els.usableGearCount.value || 2), 2, Math.pow(2, clamp(Math.round(+els.gearboxCount.value || 1), 1, 8))),
+    gearboxCount: clamp(Math.round(+els.gearboxCount.value || 1), 1, MAX_GEARBOX_COUNT),
+    usableGearCount: clamp(Math.round(+els.usableGearCount.value || 2), 2, Math.pow(2, clamp(Math.round(+els.gearboxCount.value || 1), 1, MAX_GEARBOX_COUNT))),
     distributionMode,
     bias: +els.bias.value,
     strength: clamp(+els.strength.value || 0, 0, 100),
@@ -491,7 +514,7 @@ function parseStoredTransmissionTargets(raw) {
 
   const startRatio = +parsed.startRatio;
   const endRatio = +parsed.endRatio;
-  const gearboxCount = clamp(Math.round(+parsed.gearboxCount), 1, 8);
+  const gearboxCount = clamp(Math.round(+parsed.gearboxCount), 1, MAX_GEARBOX_COUNT);
   const maxStates = Math.pow(2, gearboxCount);
   const usableGearCount = clamp(Math.round(+parsed.usableGearCount), 2, maxStates);
   const distributionModeValue = parsed.distributionMode === 'sCurve' ? 'sCurve' : 'linear';
@@ -531,7 +554,7 @@ function afterNextPaint(callback) {
   });
 }
 
-function createAppToast({ id, title, body, variant = 'restore', duration = RESTORE_TOAST_DURATION_MS, autoDismiss = true, showImmediately = false }) {
+function createAppToast({ id, title, body, variant = 'restore', duration = RESTORE_TOAST_DURATION_MS, autoDismiss = true, showImmediately = false, spinner = false }) {
   const existing = document.getElementById(id);
   if (existing) existing.remove();
 
@@ -543,7 +566,7 @@ function createAppToast({ id, title, body, variant = 'restore', duration = RESTO
     toast.style.setProperty('--app-toast-duration', `${duration}ms`);
   }
   toast.innerHTML = `
-    <div class="app-toast-title">${title}</div>
+    <div class="app-toast-title">${title}${spinner ? '<span class="app-toast-spinner" aria-hidden="true"></span>' : ''}</div>
     ${body ? `<div class="app-toast-body">${body}</div>` : ''}
     <button class="app-toast-dismiss" type="button" aria-label="Dismiss">Dismiss</button>
     ${autoDismiss ? '<div class="app-toast-timeout" aria-hidden="true"><span class="app-toast-timeout-bar"></span></div>' : ''}
@@ -581,11 +604,12 @@ function showSearchStartedToast(iterations, resultCount) {
   const resultLabel = resultCount === 1 ? 'result' : 'results';
   return createAppToast({
     id: 'searchToast',
-    title: 'Searching started',
+    title: 'searching...',
     body: `Analyzing ${iterations.toLocaleString()} iterations for ${resultCount} ${resultLabel}…`,
     variant: 'search',
     autoDismiss: false,
-    showImmediately: true
+    showImmediately: true,
+    spinner: true
   });
 }
 
@@ -628,7 +652,8 @@ function resetDefaults() {
   renderTargetPreview();
 }
 
-function runSearch() {
+function runSearch(event) {
+  event?.currentTarget?.blur();
   const settings = getSettings();
   if (!Number.isFinite(settings.startRatio) || !Number.isFinite(settings.endRatio)) {
     alert('Please enter valid first and last gear targets.');
@@ -676,12 +701,34 @@ els.gearTolerance.addEventListener('change', () => renderTargetPreview());
 
 els.matchGearboxCount.addEventListener('change', handleTransmissionTargetChange);
 
+const HIGH_GEARBOX_WARNING_THRESHOLD = 8;
+function createGearboxWarningIcon() {
+  const wrapper = els.gearboxCount.closest('.number-input');
+  if (!wrapper || wrapper.querySelector('.number-warning')) return;
+  const warning = document.createElement('span');
+  warning.className = 'number-warning';
+  warning.setAttribute('data-tip', 'high_gearbox_warning');
+  warning.setAttribute('tabindex', '0');
+  warning.setAttribute('role', 'img');
+  warning.setAttribute('aria-label', TOOLTIPS.high_gearbox_warning);
+  warning.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+  wrapper.insertBefore(warning, wrapper.querySelector('.number-spin'));
+}
+
+function updateGearboxWarning() {
+  const wrapper = els.gearboxCount.closest('.number-input');
+  if (!wrapper) return;
+  const count = clamp(Math.round(+els.gearboxCount.value || 1), 1, MAX_GEARBOX_COUNT);
+  wrapper.classList.toggle('has-warning', count >= HIGH_GEARBOX_WARNING_THRESHOLD);
+}
+
 let previousGearboxCount = DEFAULT_SETTINGS.gearboxCount;
 function handleGearboxCountChange() {
-  const nextGearboxCount = clamp(Math.round(+els.gearboxCount.value || 1), 1, 8);
+  const nextGearboxCount = clamp(Math.round(+els.gearboxCount.value || 1), 1, MAX_GEARBOX_COUNT);
   applyMatchGearboxCount(previousGearboxCount, nextGearboxCount);
   previousGearboxCount = nextGearboxCount;
   updateMaxUsableGearLabel();
+  updateGearboxWarning();
   handleTransmissionTargetChange();
 }
 
@@ -694,12 +741,15 @@ els.resetBtn.addEventListener('click', () => {
   clearTransmissionTargets();
   resetDefaults();
   previousGearboxCount = DEFAULT_SETTINGS.gearboxCount;
+  updateGearboxWarning();
   showResetToast();
 });
 
 enhanceNumberInputs();
+createGearboxWarningIcon();
 bindTooltips(document);
 if (!loadTransmissionTargets()) {
   resetDefaults();
 }
-previousGearboxCount = clamp(Math.round(+els.gearboxCount.value || 1), 1, 8);
+previousGearboxCount = clamp(Math.round(+els.gearboxCount.value || 1), 1, MAX_GEARBOX_COUNT);
+updateGearboxWarning();
