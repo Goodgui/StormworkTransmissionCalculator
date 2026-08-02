@@ -62,8 +62,10 @@ function formatRatio(value) {
   return sign + Math.abs(value).toFixed(3).replace(/\.?0+$/, '');
 }
 
-function getAllowedRatios(settings) {
-  const usesNegativeTargets = settings.startRatio < 0 || settings.endRatio < 0;
+function getAllowedRatios(settings, targets = []) {
+  const usesNegativeTargets = settings.startRatio < 0
+    || settings.endRatio < 0
+    || targets.some(target => target < 0);
   return BASE_RATIOS.filter(r => usesNegativeTargets || r.value > 0);
 }
 
@@ -426,9 +428,14 @@ function generateInitialPopulation(settings, allowedRatios) {
   return population;
 }
 
-function searchSolutions(settings) {
-  const allowedRatios = getAllowedRatios(settings);
-  const targets = generateTargets(settings);
+function searchSolutions(settings, targetOverrides = null) {
+  const generatedTargets = generateTargets(settings);
+  const targets = Array.isArray(targetOverrides)
+    && targetOverrides.length === generatedTargets.length
+    && targetOverrides.every(Number.isFinite)
+    ? [...targetOverrides]
+    : generatedTargets;
+  const allowedRatios = getAllowedRatios(settings, targets);
   const population = generateInitialPopulation(settings, allowedRatios);
   const seen = new Set();
 

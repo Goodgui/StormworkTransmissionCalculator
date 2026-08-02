@@ -175,6 +175,8 @@ const els = {
 };
 
 let distributionMode = DEFAULT_SETTINGS.distributionMode;
+let manualTargets = null;
+let manualTargetScale = null;
 
 function formatRatioFixed(value) {
   const sign = value < 0 ? '-' : '';
@@ -211,7 +213,7 @@ function enhanceNumberInputs() {
 
     const spin = document.createElement('div');
     spin.className = 'number-spin';
-    spin.setAttribute('aria-hidden', 'true');
+    const inputLabel = document.querySelector(`label[for="${input.id}"]`)?.textContent.trim() || 'number';
 
     ['up', 'down'].forEach(dir => {
       const btn = document.createElement('button');
@@ -219,6 +221,7 @@ function enhanceNumberInputs() {
       btn.className = 'number-spin-btn';
       btn.dataset.dir = dir;
       btn.tabIndex = -1;
+      btn.setAttribute('aria-label', `${dir === 'up' ? 'Increase' : 'Decrease'} ${inputLabel}`);
       btn.addEventListener('click', () => stepNumberInput(input, dir === 'up' ? 1 : -1));
       spin.appendChild(btn);
     });
@@ -261,18 +264,72 @@ const BAR_DOT_WIDTH = 14;
 const BAR_ACTUAL_WIDTH = 20;
 
 function barMarkerLeft(value, min, span, width) {
-  const t = (Math.abs(value) - min) / span;
+  const t = clamp((Math.abs(value) - min) / span, 0, 1);
   return `calc((100% - ${width}px) * ${t})`;
+}
+
+function makeTargetScale(targets) {
+  const magnitudes = targets.map(value => Math.abs(value));
+  let min = Math.min(...magnitudes);
+  let max = Math.max(...magnitudes);
+
+  if (max - min < 1e-9) {
+    const padding = Math.max(Math.abs(max) * 0.5, 0.1);
+    min = Math.max(0, min - padding);
+    max += padding;
+  }
+
+  return { min, max };
+}
+
+function getPreviewTargets(settings) {
+  const generatedTargets = generateTargets(settings);
+  const targets = manualTargets?.length === generatedTargets.length
+    ? manualTargets
+    : generatedTargets;
+  return { generatedTargets, targets };
+}
+
+function discardManualTargets() {
+  manualTargets = null;
+  manualTargetScale = null;
+}
+
+function ensureManualTargets(settings) {
+  const generatedTargets = generateTargets(settings);
+  if (!manualTargets || manualTargets.length !== generatedTargets.length) {
+    manualTargets = [...generatedTargets];
+  }
+  if (!manualTargetScale) {
+    manualTargetScale = makeTargetScale(generatedTargets);
+  }
+}
+
+function roundTarget(value, decimalPlaces) {
+  return Number(value.toFixed(decimalPlaces));
+}
+
+function setManualTarget(gearIndex, value, decimalPlaces) {
+  const settings = getSettings();
+  ensureManualTargets(settings);
+  manualTargets[gearIndex] = roundTarget(value, decimalPlaces);
+}
+
+function expandManualTargetScale(value) {
+  const magnitude = Math.abs(value);
+  manualTargetScale.min = Math.min(manualTargetScale.min, magnitude);
+  manualTargetScale.max = Math.max(manualTargetScale.max, magnitude);
 }
 
 function renderTargetPreview() {
   const settings = getSettings();
-  const targets = generateTargets(settings);
-  const abs = targets.map(v => Math.abs(v));
-  const min = Math.min(...abs);
-  const max = Math.max(...abs);
+  const { generatedTargets, targets } = getPreviewTargets(settings);
+  const scale = manualTargetScale || makeTargetScale(generatedTargets);
+  const { min, max } = scale;
   const span = Math.max(max - min, 1e-9);
 
+  els.targetBars.dataset.scaleMin = String(min);
+  els.targetBars.dataset.scaleMax = String(max);
   els.targetMeta.textContent = `${settings.gearboxCount} gearboxes · ${settings.usableGearCount} gears · ${formatDistributionMode(settings.distributionMode)} · bias ${settings.bias} · strength ${settings.strength}`;
   els.targetBars.innerHTML = targets.map((ratio, idx) => {
     const left = barMarkerLeft(ratio, min, span, BAR_DOT_WIDTH);
@@ -280,13 +337,147 @@ function renderTargetPreview() {
       <div class="bar-row">
         <div class="mono">G${idx + 1}</div>
         <div class="bar-track">
-          <div class="bar-target" style="left:${left};width:${BAR_DOT_WIDTH}px"></div>
+          <div class="bar-target" data-gear-index="${idx}" style="left:${left};width:${BAR_DOT_WIDTH}px;touch-action:none" role="slider" tabindex="0" aria-label="Gear ${idx + 1} target" aria-valuenow="${ratio}"></div>
         </div>
-        <div class="mono">${formatRatioFixed(ratio)}</div>
+        <div class="mono" data-target-value data-gear-index="${idx}" role="spinbutton" tabindex="0" aria-label="Gear ${idx + 1} target value" aria-valuenow="${ratio}" style="cursor:text">${formatRatioFixed(ratio)}</div>
       </div>
     `;
   }).join('');
 }
+
+function updateDraggedTarget(event, drag) {
+  const usableWidth = Math.max(drag.trackRect.width - BAR_DOT_WIDTH, 1);
+  const markerLeft = event.clientX - drag.grabOffset - drag.trackRect.left;
+  const position = clamp(markerLeft / usableWidth, 0, 1);
+  const magnitude = drag.min + position * (drag.max - drag.min);
+  const value = roundTarget(magnitude * drag.sign, 1);
+  const snappedPosition = clamp((Math.abs(value) - drag.min) / (drag.max - drag.min), 0, 1);
+  setManualTarget(drag.gearIndex, value, 1);
+
+  const marker = drag.marker;
+  const valueEl = marker.closest('.bar-row').querySelector('[data-target-value]');
+  marker.style.left = `calc((100% - ${BAR_DOT_WIDTH}px) * ${snappedPosition})`;
+  marker.setAttribute('aria-valuenow', String(value));
+  valueEl.textContent = formatRatioFixed(value);
+  valueEl.setAttribute('aria-valuenow', String(value));
+}
+
+function startTargetDrag(event, marker, jumpToPointer = false) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+
+  const gearIndex = Number(marker.dataset.gearIndex);
+  const settings = getSettings();
+  ensureManualTargets(settings);
+  const trackRect = marker.parentElement.getBoundingClientRect();
+  const markerRect = marker.getBoundingClientRect();
+  const currentValue = manualTargets[gearIndex];
+  const drag = {
+    marker,
+    gearIndex,
+    trackRect,
+    grabOffset: jumpToPointer ? BAR_DOT_WIDTH / 2 : event.clientX - markerRect.left,
+    min: Number(els.targetBars.dataset.scaleMin),
+    max: Number(els.targetBars.dataset.scaleMax),
+    sign: currentValue < 0 ? -1 : 1
+  };
+
+  marker.setPointerCapture(event.pointerId);
+  if (jumpToPointer) updateDraggedTarget(event, drag);
+
+  const move = moveEvent => updateDraggedTarget(moveEvent, drag);
+  const finish = finishEvent => {
+    marker.removeEventListener('pointermove', move);
+    marker.removeEventListener('pointerup', finish);
+    marker.removeEventListener('pointercancel', finish);
+    if (marker.hasPointerCapture(finishEvent.pointerId)) {
+      marker.releasePointerCapture(finishEvent.pointerId);
+    }
+    renderTargetPreview();
+  };
+
+  marker.addEventListener('pointermove', move);
+  marker.addEventListener('pointerup', finish);
+  marker.addEventListener('pointercancel', finish);
+}
+
+function selectTargetValue(valueEl) {
+  const selection = window.getSelection();
+  const range = document.createRange();
+  range.selectNodeContents(valueEl);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function startTargetValueEdit(valueEl) {
+  if (valueEl.dataset.editing === 'true') return;
+  const gearIndex = Number(valueEl.dataset.gearIndex);
+  const settings = getSettings();
+  ensureManualTargets(settings);
+  valueEl.dataset.editing = 'true';
+  valueEl.dataset.startValue = String(manualTargets[gearIndex]);
+  valueEl.contentEditable = 'true';
+  valueEl.focus();
+  selectTargetValue(valueEl);
+}
+
+function finishTargetValueEdit(valueEl, save, renderPreview = true) {
+  if (valueEl.dataset.editing !== 'true') return;
+  const gearIndex = Number(valueEl.dataset.gearIndex);
+  const originalValue = Number(valueEl.dataset.startValue);
+  const enteredText = valueEl.textContent.trim();
+  const parsedValue = Number(enteredText);
+  const value = save && enteredText !== '' && Number.isFinite(parsedValue)
+    ? roundTarget(parsedValue, 3)
+    : originalValue;
+
+  setManualTarget(gearIndex, value, 3);
+  expandManualTargetScale(value);
+  valueEl.dataset.editing = 'false';
+  valueEl.contentEditable = 'false';
+  valueEl.textContent = formatRatioFixed(value);
+  valueEl.setAttribute('aria-valuenow', String(value));
+  if (renderPreview) renderTargetPreview();
+}
+
+els.targetBars.addEventListener('pointerdown', event => {
+  const track = event.target.closest('.bar-track');
+  if (!track) return;
+  const marker = track.querySelector('.bar-target[data-gear-index]');
+  if (marker) startTargetDrag(event, marker, event.target !== marker);
+});
+
+els.targetBars.addEventListener('click', event => {
+  const valueEl = event.target.closest('[data-target-value]');
+  if (valueEl) startTargetValueEdit(valueEl);
+});
+
+els.targetBars.addEventListener('keydown', event => {
+  const valueEl = event.target.closest('[data-target-value]');
+  if (!valueEl) return;
+
+  if (valueEl.dataset.editing !== 'true' && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault();
+    startTargetValueEdit(valueEl);
+  } else if (valueEl.dataset.editing === 'true' && event.key === 'Enter') {
+    event.preventDefault();
+    finishTargetValueEdit(valueEl, true);
+  } else if (valueEl.dataset.editing === 'true' && event.key === 'Escape') {
+    event.preventDefault();
+    finishTargetValueEdit(valueEl, false);
+  }
+});
+
+els.targetBars.addEventListener('focusout', event => {
+  const valueEl = event.target.closest('[data-target-value]');
+  if (!valueEl) return;
+  finishTargetValueEdit(valueEl, true, false);
+  requestAnimationFrame(() => {
+    if (!els.targetBars.querySelector('[data-target-value][data-editing="true"]')) {
+      renderTargetPreview();
+    }
+  });
+});
 
 function formatGearboxDirectionLabel(direction, flipDirections) {
   const displayDirection = flipDirections
@@ -471,6 +662,7 @@ function getTransmissionTargetSettings() {
 }
 
 function applyTransmissionTargetSettings(settings) {
+  discardManualTargets();
   els.startRatio.value = settings.startRatio;
   els.endRatio.value = settings.endRatio;
   els.gearboxCount.value = settings.gearboxCount;
@@ -632,6 +824,7 @@ function showResetToast() {
 }
 
 function resetDefaults() {
+  discardManualTargets();
   els.startRatio.value = DEFAULT_SETTINGS.startRatio;
   els.endRatio.value = DEFAULT_SETTINGS.endRatio;
   els.gearboxCount.value = DEFAULT_SETTINGS.gearboxCount;
@@ -666,9 +859,10 @@ function runSearch(event) {
   els.searchBtn.disabled = true;
   els.searchBtn.textContent = 'Searching…';
   renderTargetPreview();
+  const targetOverrides = manualTargets ? [...manualTargets] : null;
   showSearchStartedToast(settings.searchIterations, settings.resultCount);
   afterNextPaint(() => {
-    const { targets, results } = searchSolutions(settings);
+    const { targets, results } = searchSolutions(settings, targetOverrides);
     renderResults(results, targets, settings);
     showSearchCompleteToast();
     els.searchBtn.disabled = false;
@@ -677,6 +871,7 @@ function runSearch(event) {
 }
 
 function handleTransmissionTargetChange() {
+  discardManualTargets();
   updateBiasLabel();
   updateStrengthLabel();
   renderTargetPreview();
@@ -688,8 +883,14 @@ function handleTransmissionTargetChange() {
   el.addEventListener('change', handleTransmissionTargetChange);
 });
 
-els.gearTolerance.addEventListener('input', () => renderTargetPreview());
-els.gearTolerance.addEventListener('change', () => renderTargetPreview());
+els.gearTolerance.addEventListener('input', () => {
+  discardManualTargets();
+  renderTargetPreview();
+});
+els.gearTolerance.addEventListener('change', () => {
+  discardManualTargets();
+  renderTargetPreview();
+});
 
 [...els.distributionButtons.querySelectorAll('button')].forEach(btn => {
   btn.addEventListener('click', () => {
