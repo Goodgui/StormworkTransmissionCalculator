@@ -305,8 +305,14 @@ function ensureManualTargets(settings) {
   }
 }
 
+const DRAG_RATIO_STEP = 0.05;
+
 function roundTarget(value, decimalPlaces) {
   return Number(value.toFixed(decimalPlaces));
+}
+
+function roundTargetToStep(value, step) {
+  return Number((Math.round(value / step) * step).toFixed(stepDecimals(step)));
 }
 
 function setManualTarget(gearIndex, value, decimalPlaces) {
@@ -350,9 +356,9 @@ function updateDraggedTarget(event, drag) {
   const markerLeft = event.clientX - drag.grabOffset - drag.trackRect.left;
   const position = clamp(markerLeft / usableWidth, 0, 1);
   const magnitude = drag.min + position * (drag.max - drag.min);
-  const value = roundTarget(magnitude * drag.sign, 1);
+  const value = roundTargetToStep(magnitude * drag.sign, DRAG_RATIO_STEP);
   const snappedPosition = clamp((Math.abs(value) - drag.min) / (drag.max - drag.min), 0, 1);
-  setManualTarget(drag.gearIndex, value, 1);
+  setManualTarget(drag.gearIndex, value, stepDecimals(DRAG_RATIO_STEP));
 
   const marker = drag.marker;
   const valueEl = marker.closest('.bar-row').querySelector('[data-target-value]');
